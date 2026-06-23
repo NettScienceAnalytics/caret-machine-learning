@@ -1,0 +1,223 @@
+{
+  "name": "Expense Control 2025 - Gmail to Sheets + Slack",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyHour"
+            }
+          ]
+        },
+        "filters": {
+          "q": "subject:(Epenses OR invoice) -label:processed-by-n8n"
+        },
+        "simple": false
+      },
+      "id": "gmail-trigger-hourly",
+      "name": "Gmail Trigger (Hourly)",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        300
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "__REPLACE_WITH_GMAIL_CREDENTIAL_ID__",
+          "name": "Gmail OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const src = $json;\n\nconst payload = src.payload || {};\nconst headers = payload.headers || [];\n\nconst getHeader = (name) => {\n  const h = headers.find((x) => (x.name || '').toLowerCase() === name.toLowerCase());\n  return h ? h.value : '';\n};\n\nconst sender = getHeader('From') || src.from || '';\nconst emailDate = getHeader('Date') || src.internalDate || src.date || '';\n\nconst snippet = src.snippet || '';\nconst textPlain = src.textPlain || '';\nconst textHtml = src.textHtml || '';\nconst subject = getHeader('Subject') || src.subject || '';\n\nconst combined = [subject, snippet, textPlain, textHtml].join('\\n');\n\nconst amountRegex = /(Total|Amount)\\s*:\\s*\\$?\\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)/i;\nconst m = combined.match(amountRegex);\n\nconst amount = m ? parseFloat(m[2].replace(/,/g, '')) : 0;\n\nreturn [{\n  json: {\n    messageId: src.id || '',\n    threadId: src.threadId || '',\n    sender,\n    date: emailDate,\n    amount,\n    matchedText: m ? m[0] : '',\n    subject\n  }\n}];"
+      },
+      "id": "extract-fields",
+      "name": "Extract Sender Date Amount",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": "__REPLACE_WITH_GOOGLE_SHEET_ID__",
+        "sheetName": "Expense Control 2025",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Sender": "={{ $json.sender }}",
+            "Date": "={{ $json.date }}",
+            "Amount": "={{ $json.amount }}",
+            "Subject": "={{ $json.subject }}",
+            "Message ID": "={{ $json.messageId }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "append-sheet",
+      "name": "Append to Expense Control 2025",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        800,
+        300
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "__REPLACE_WITH_GOOGLE_SHEETS_CREDENTIAL_ID__",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ $json.amount }}",
+              "operation": "larger",
+              "value2": 5000
+            }
+          ]
+        }
+      },
+      "id": "if-high-amount",
+      "name": "Amount > 5000?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1060,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "channel": "__REPLACE_WITH_SLACK_CHANNEL_ID__",
+        "text": "🚨 URGENT EXPENSE ALERT (> $5000)\\nSender: {{$json.sender}}\\nDate: {{$json.date}}\\nAmount: ${{$json.amount}}\\nSubject: {{$json.subject}}"
+      },
+      "id": "slack-alert",
+      "name": "Send Urgent Slack Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1300,
+        180
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "__REPLACE_WITH_SLACK_CREDENTIAL_ID__",
+          "name": "Slack API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "addLabel",
+        "messageId": "={{ $json.messageId }}",
+        "labelNames": [
+          "processed-by-n8n"
+        ],
+        "options": {
+          "markAsRead": true
+        }
+      },
+      "id": "gmail-mark-processed",
+      "name": "Mark Email as Processed",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1540,
+        300
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "__REPLACE_WITH_GMAIL_CREDENTIAL_ID__",
+          "name": "Gmail OAuth2"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Gmail Trigger (Hourly)": {
+      "main": [
+        [
+          {
+            "node": "Extract Sender Date Amount",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Sender Date Amount": {
+      "main": [
+        [
+          {
+            "node": "Append to Expense Control 2025",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append to Expense Control 2025": {
+      "main": [
+        [
+          {
+            "node": "Amount > 5000?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Amount > 5000?": {
+      "main": [
+        [
+          {
+            "node": "Send Urgent Slack Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Email as Processed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Urgent Slack Alert": {
+      "main": [
+        [
+          {
+            "node": "Mark Email as Processed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "c77f4c01-9f8d-4a5c-87b8-6f8ca384f15c",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "id": "expense-control-2025"
+}
